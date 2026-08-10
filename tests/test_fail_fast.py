@@ -122,10 +122,71 @@ def test_videodownload_imports_yt_dlp_through_the_retrying_helper():
     antivirus hold."""
     source = (Path(library_common.__file__).parent / 'VideoDownload.py').read_text(
         encoding='utf-8')
-    assert 'yt_dlp = library_common.import_ytdlp()' in source
-    # The bare form is what this replaced; if it comes back the retry is dead
-    # code and the fault is fatal again.
+    assert 'yt_dlp = library_common.deferred_ytdlp()' in source
+    # Either eager form re-breaks startup: the bare import is what this began
+    # as, and a direct import_ytdlp() call is the retry-only version that
+    # 2026-08-10 proved insufficient when the hold outlasted it.
     assert '\nimport yt_dlp\n' not in source
+    assert 'yt_dlp = library_common.import_ytdlp()' not in source
+
+
+# --- Part A3: startup does not depend on yt_dlp being importable -----------
+
+def test_deferred_ytdlp_does_not_import_on_construction(monkeypatch):
+    """The whole point: a hold that outlasts every retry budget must still let
+    the window open. If constructing the stand-in imports, startup is hostage
+    to the fault again."""
+    called = []
+    monkeypatch.setattr(library_common, 'import_ytdlp',
+                        lambda *a, **k: called.append(1))
+    library_common.deferred_ytdlp()
+    assert called == []
+
+
+def test_deferred_ytdlp_imports_once_on_first_attribute_access(monkeypatch):
+    loads = []
+
+    def fake_import(*a, **k):
+        loads.append(1)
+        mod = types.ModuleType('yt_dlp')
+        mod.YoutubeDL = 'sentinel'
+        return mod
+
+    monkeypatch.setattr(library_common, 'import_ytdlp', fake_import)
+    lazy = library_common.deferred_ytdlp()
+    assert lazy.YoutubeDL == 'sentinel'
+    assert lazy.YoutubeDL == 'sentinel'
+    assert len(loads) == 1, 'each access re-imported'
+
+
+def test_deferred_ytdlp_retries_after_a_failed_load(monkeypatch):
+    # A failure must not be cached as "broken forever" -- the hold lifts, and
+    # the next download has to be able to succeed without restarting the app.
+    attempts = []
+
+    def flaky(*a, **k):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ImportError('hold still on')
+        mod = types.ModuleType('yt_dlp')
+        mod.YoutubeDL = 'sentinel'
+        return mod
+
+    monkeypatch.setattr(library_common, 'import_ytdlp', flaky)
+    lazy = library_common.deferred_ytdlp()
+    with pytest.raises(ImportError):
+        lazy.YoutubeDL
+    assert lazy.YoutubeDL == 'sentinel'
+
+
+def test_deferred_ytdlp_lets_a_patched_attribute_shadow_the_import(monkeypatch):
+    """Roughly 25 cookie tests do monkeypatch.setattr(vd.yt_dlp, 'YoutubeDL',
+    FakeYDL). That has to keep working, and must not drag the real yt_dlp in."""
+    monkeypatch.setattr(library_common, 'import_ytdlp',
+                        lambda *a, **k: pytest.fail('patched access still imported'))
+    lazy = library_common.deferred_ytdlp()
+    lazy.YoutubeDL = 'fake'
+    assert lazy.YoutubeDL == 'fake'
 
 
 # --- Part A2: surviving the transient, not just announcing it --------------

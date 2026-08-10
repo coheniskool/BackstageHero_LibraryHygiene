@@ -53,13 +53,14 @@ findstr /c:"yt_dlp=NOT FOUND" diag_out.txt >nul 2>&1 && set BH_YTDLP_FAULT=missi
 del diag_out.txt 2>nul
 if not defined BH_YTDLP_FAULT goto :launch
 
-echo BackstageHero is starting, but the downloader (yt-dlp) is not importable > startup_notice.txt
-echo right now, so this launch may take a few minutes or fail outright. >> startup_notice.txt
+echo BackstageHero is starting normally -- but the downloader (yt-dlp) is not > startup_notice.txt
+echo readable at this moment, so downloads may not begin until that clears. >> startup_notice.txt
+echo The app window itself will open regardless; nothing here blocks startup. >> startup_notice.txt
 echo. >> startup_notice.txt
 if "%BH_YTDLP_FAULT%"=="hold" echo Cause: the yt_dlp folder is on disk but its __init__.py is not readable. >> startup_notice.txt
 if "%BH_YTDLP_FAULT%"=="hold" echo This is almost always antivirus holding the files while it scans them -- >> startup_notice.txt
 if "%BH_YTDLP_FAULT%"=="hold" echo yt-dlp is a downloader, so it trips those heuristics routinely. It clears >> startup_notice.txt
-if "%BH_YTDLP_FAULT%"=="hold" echo on its own, usually within a few minutes, and the app now retries through it. >> startup_notice.txt
+if "%BH_YTDLP_FAULT%"=="hold" echo on its own, usually within a few minutes, and the app retries until it does. >> startup_notice.txt
 if "%BH_YTDLP_FAULT%"=="hold" echo. >> startup_notice.txt
 if "%BH_YTDLP_FAULT%"=="hold" echo To stop it recurring, exclude the folder from your antivirus. In an >> startup_notice.txt
 if "%BH_YTDLP_FAULT%"=="hold" echo ADMIN PowerShell: >> startup_notice.txt

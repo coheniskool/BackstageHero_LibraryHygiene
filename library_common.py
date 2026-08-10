@@ -195,10 +195,17 @@ def assert_ytdlp_usable(mod):
             % getattr(mod, '__file__', 'an unknown path'))
 
 
-# Waits between import attempts, in seconds. Cumulative ~31s, all of it paid
-# only on a launch that already hit the fault -- a healthy import returns on
+# Waits between import attempts, in seconds. Cumulative ~2min, all of it paid
+# only by a caller that already hit the fault -- a healthy import returns on
 # the first try having slept not at all.
-_YTDLP_IMPORT_BACKOFF = (1, 2, 4, 8, 16)
+#
+# Sized from the two measured holds rather than guessed: 2026-08-10 09:48 was
+# still failing 61s in, and 10:03 was still failing after 4 minutes and four
+# whole process restarts. An earlier 31s budget was set before either had been
+# timed and was not close. Because deferred_ytdlp() moved this off the startup
+# path, spending two minutes here now stalls one download rather than holding
+# the whole app shut, so it can afford to cover the observed window.
+_YTDLP_IMPORT_BACKOFF = (1, 2, 4, 8, 15, 30, 60)
 
 
 def import_ytdlp(backoff=_YTDLP_IMPORT_BACKOFF, sleep=time.sleep):
@@ -250,6 +257,52 @@ def import_ytdlp(backoff=_YTDLP_IMPORT_BACKOFF, sleep=time.sleep):
             return last
     assert_ytdlp_usable(last)   # always raises; `last` failed the check above
     return last                 # unreachable, kept so every path returns a module
+
+
+class _DeferredYtDlp:
+    """Stands in for the yt_dlp module until something actually needs it.
+
+    Retrying the import was not enough. On 2026-08-10 the hold outlasted four
+    process restarts over 3.5 minutes, so every retry budget that fits inside
+    a startup path loses to it -- and losing meant no window at all. From the
+    desktop that is a shortcut that does nothing, which is the complaint that
+    started all of this.
+
+    Deferring changes what is at stake. VideoDownload binds yt_dlp at module
+    scope but only ever touches it inside functions, so nothing about opening
+    the app needs the module to be importable. The window opens immediately,
+    every time, hold or no hold; the import happens on the first download, by
+    which point a scan that runs for minutes has almost always finished. If it
+    has not, the backoff runs there and the failure surfaces as one failed
+    download into machinery already built for that (CONSECUTIVE_ERROR_LIMIT)
+    rather than as a dead launcher.
+
+    Deliberately not a module replacement in sys.modules: this is one name in
+    one module, and swapping the real entry would change what `import yt_dlp`
+    means everywhere including inside yt_dlp itself. Attribute access is the
+    whole contract -- `yt_dlp.YoutubeDL(...)` and `yt_dlp.version` are the only
+    two things anything asks for, and tests monkeypatch YoutubeDL straight onto
+    this object, which works because a plain instance attribute shadows
+    __getattr__.
+    """
+
+    def __init__(self):
+        self._mod = None
+
+    def __getattr__(self, name):
+        # Only reached for names not already on the instance, so a patched
+        # YoutubeDL never triggers a load and a real one is fetched once.
+        if self._mod is None:
+            self._mod = import_ytdlp()   # left None if it raises, so this retries
+        return getattr(self._mod, name)
+
+    def __repr__(self):
+        return '<yt_dlp (%s)>' % ('loaded' if self._mod else 'not yet imported')
+
+
+def deferred_ytdlp():
+    """A yt_dlp stand-in that imports on first use. See _DeferredYtDlp."""
+    return _DeferredYtDlp()
 
 
 # --- File discovery -------------------------------------------------------

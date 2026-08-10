@@ -57,14 +57,15 @@ def _setup_logging():
 
 log = _setup_logging()
 
-# Not a plain `import yt_dlp`: on five launches now that has come back as a
-# namespace package with no YoutubeDL, killing startup. import_ytdlp retries
-# through it and raises the same ImportError if it never clears. Same pattern
-# as the two guards at the top of this file -- the logic lives in
-# library_common so it can be unit-tested, since inline import-time code here
-# is unreachable under pytest and could be deleted without failing a test.
-# Deliberately not wrapped in try/except -- a caught guard is no guard.
-yt_dlp = library_common.import_ytdlp()
+# Not a plain `import yt_dlp`: on six launches now that has come back as a
+# namespace package with no YoutubeDL, and importing it here meant the app
+# could not open at all while the fault was on. Nothing about starting up
+# needs yt_dlp -- it is only ever touched inside functions -- so the import is
+# deferred to the first download, where it also retries. Same pattern as the
+# two guards at the top of this file: the logic lives in library_common so it
+# can be unit-tested, since inline import-time code here is unreachable under
+# pytest and could be deleted without failing a test.
+yt_dlp = library_common.deferred_ytdlp()
 
 from tqdm import tqdm
 

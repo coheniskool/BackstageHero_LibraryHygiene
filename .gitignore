@@ -25,8 +25,11 @@ __pycache__/
 
 # Local runtime and tooling artifacts - never part of the source
 # launch_log.txt is rewritten by "Launch BackstageHero.bat" on every launch.
+# startup_notice.txt is written by the same launcher, but only on a launch that
+# hit the yt-dlp fault, so it is absent on a healthy machine rather than stale.
 # HANDOFF.md is dropped here by the Captain's Log Stop hook and is not ours.
 launch_log.txt
+startup_notice.txt
 HANDOFF.md
 
 # Resolver runtime secrets and data - must never be committed
