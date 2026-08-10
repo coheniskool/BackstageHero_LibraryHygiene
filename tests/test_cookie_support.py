@@ -4,6 +4,8 @@
 # existed whenever the setting is off, including when configure_cookies() is
 # never called at all (a fresh install's module-level defaults).
 
+from pathlib import Path
+
 import pytest
 
 import VideoDownload as vd
@@ -117,6 +119,106 @@ def test_configure_cookies_true_but_no_browser_omits_key():
     # never send an incomplete/garbage cookiesfrombrowser value to yt-dlp.
     vd.configure_cookies(True, None)
     assert 'cookiesfrombrowser' not in vd._base_opts()
+
+
+# --- Exported cookies.txt --------------------------------------------------
+#
+# A second, separate mechanism from the browser chain: yt-dlp reads a plain
+# Netscape file, so none of the DPAPI/locked-store failures above can happen.
+#
+# Every test here goes through monkeypatch.setattr(vd, 'COOKIE_FILE', ...)
+# before calling configure_cookies, purely so pytest restores the global
+# afterwards -- this module has no autouse reset, and a leaked COOKIE_FILE
+# would silently suppress the cookiesfrombrowser key in every test above.
+
+NETSCAPE_HEADER = '# Netscape HTTP Cookie File\n'
+
+
+def _cookie_file(tmp_path, header=NETSCAPE_HEADER, name='cookies.txt'):
+    """A syntactically valid export. The single row is deliberately a harmless
+    non-auth cookie -- nothing here needs a real session to prove the wiring."""
+    p = tmp_path / name
+    p.write_text(header + '.youtube.com\tTRUE\t/\tTRUE\t0\tPREF\tf1=50000000\n',
+                 encoding='utf-8')
+    return str(p)
+
+
+def test_usable_cookie_file_accepts_a_real_export(tmp_path):
+    path = _cookie_file(tmp_path)
+    assert vd._usable_cookie_file(path) == path
+
+
+def test_usable_cookie_file_accepts_the_bare_header_spelling(tmp_path):
+    # curl and several older exporters omit "Netscape"; both are in the wild.
+    path = _cookie_file(tmp_path, header='# HTTP Cookie File\n')
+    assert vd._usable_cookie_file(path) == path
+
+
+def test_usable_cookie_file_rejects_a_missing_file(tmp_path):
+    assert vd._usable_cookie_file(str(tmp_path / 'nope.txt')) is None
+
+
+def test_usable_cookie_file_rejects_a_file_that_is_not_a_cookie_export(tmp_path):
+    # The realistic mistake is picking the wrong file, and yt-dlp given a
+    # garbage cookiefile can just proceed cookie-free -- which is
+    # indistinguishable from the setting silently not working.
+    p = tmp_path / 'notes.txt'
+    p.write_text('shopping list\n', encoding='utf-8')
+    assert vd._usable_cookie_file(str(p)) is None
+
+
+def test_usable_cookie_file_treats_none_as_unset():
+    assert vd._usable_cookie_file(None) is None
+    assert vd._usable_cookie_file('') is None
+
+
+def test_base_opts_uses_a_configured_cookie_file(tmp_path, monkeypatch):
+    path = _cookie_file(tmp_path)
+    monkeypatch.setattr(vd, 'COOKIE_FILE', None)
+    vd.configure_cookies(False, None, path)
+    assert vd._base_opts()['cookiefile'] == path
+
+
+def test_cookie_file_wins_over_the_browser_chain(tmp_path, monkeypatch):
+    """Both set must send exactly one jar. yt-dlp would merge them, and then
+    "did the file work" -- the whole reason this setting exists -- becomes
+    unanswerable from the run's behaviour."""
+    path = _cookie_file(tmp_path)
+    monkeypatch.setattr(vd, 'COOKIE_FILE', None)
+    vd.configure_cookies(True, 'firefox', path)
+    opts = vd._base_opts()
+    assert opts['cookiefile'] == path
+    assert 'cookiesfrombrowser' not in opts
+
+
+def test_an_unusable_cookie_file_falls_back_to_cookie_free_not_to_browsers(
+        tmp_path, monkeypatch):
+    """The browser chain is the path that measurably broke downloads on this
+    account (0 songs with cookies vs 160 without, 2026-08-10). Dropping into it
+    because a file went missing would be a downgrade dressed up as a rescue."""
+    monkeypatch.setattr(vd, 'COOKIE_FILE', None)
+    vd.configure_cookies(False, None, str(tmp_path / 'gone.txt'))
+    opts = vd._base_opts()
+    assert 'cookiefile' not in opts
+    assert 'cookiesfrombrowser' not in opts
+
+
+def test_configure_cookies_still_works_with_two_arguments(monkeypatch):
+    # gui.py is not the only caller -- the two-arg form is what every existing
+    # test and the fresh-install default use, and it must keep meaning
+    # "no cookie file".
+    monkeypatch.setattr(vd, 'COOKIE_FILE', 'stale/path.txt')
+    vd.configure_cookies(True, 'chrome')
+    assert vd.COOKIE_FILE is None
+    assert vd._base_opts()['cookiesfrombrowser'] == ('chrome',)
+
+
+def test_gui_passes_the_persisted_cookie_file_on_both_paths():
+    """Startup and the live re-push both have to supply it. The re-push is the
+    easy one to miss: it has no widget of its own, so a checkbox toggle that
+    forgot it would silently drop the file mid-session."""
+    source = (Path(vd.__file__).parent / 'gui.py').read_text(encoding='utf-8')
+    assert source.count("self._settings.get('cookie_file') or None") == 2
 
 
 def test_other_base_opts_keys_unchanged_by_cookie_setting():

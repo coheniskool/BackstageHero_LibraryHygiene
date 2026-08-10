@@ -1998,7 +1998,8 @@ class App(ctk.CTk):
         # (False/None) already match this default, so behavior is identical
         # even if this call were skipped.
         configure_cookies(self._settings.get('use_browser_cookies', False),
-                          self._settings.get('cookie_browser', 'chrome'))
+                          self._settings.get('cookie_browser', 'chrome'),
+                          self._settings.get('cookie_file') or None)
         self._sync_ready  : bool = (
             ffmpegAvailable and audiosync is not None
             and audiosync.is_available())
@@ -2375,9 +2376,14 @@ class App(ctk.CTk):
 
     def _push_cookie_config(self):
         """Re-push the current toggle/dropdown state into VideoDownload so a
-        change takes effect on the next download without an app restart."""
+        change takes effect on the next download without an app restart.
+
+        The cookie file comes from settings rather than a widget: it has no
+        control of its own, so it must be re-supplied here or toggling the
+        checkbox would silently clear it."""
         configure_cookies(bool(self._cookies_var.get()),
-                          self._cookie_browser_var.get())
+                          self._cookie_browser_var.get(),
+                          self._settings.get('cookie_file') or None)
 
     def _maybe_start_enrichment(self):
         """Runs library_enrichment.enrich_library() in a background thread

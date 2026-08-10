@@ -80,17 +80,22 @@ def test_toggle_and_browser_change_both_push_into_videodownload(app, monkeypatch
     settings file being rewritten."""
     calls = []
     monkeypatch.setattr(gui, 'configure_cookies',
-                        lambda use, browser: calls.append((use, browser)))
+                        lambda use, browser, cookie_file=None:
+                            calls.append((use, browser, cookie_file)))
     monkeypatch.setattr(gui, '_save_settings', lambda data: None)
+    # The cookie file has no widget, so the re-push has to re-read it from
+    # settings; if it ever stopped, toggling the checkbox would silently drop
+    # the file mid-session and downloads would quietly change behaviour.
+    app._settings['cookie_file'] = r'C:\exports\cookies.txt'
     try:
         app._cookies_var.set(True)
         app._cookie_browser_var.set('edge')
         app._on_cookies_toggle()
-        assert calls[-1] == (True, 'edge')
+        assert calls[-1] == (True, 'edge', r'C:\exports\cookies.txt')
 
         app._cookie_browser_var.set('firefox')
         app._on_cookie_browser_change()
-        assert calls[-1] == (True, 'firefox')
+        assert calls[-1] == (True, 'firefox', r'C:\exports\cookies.txt')
     finally:
         app._cookies_var.set(False)
         app._cookie_browser_var.set('chrome')

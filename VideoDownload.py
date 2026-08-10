@@ -667,6 +667,15 @@ def video_id_of(url):
 # ever read, logged, or persisted by this code.
 USE_BROWSER_COOKIES = False
 COOKIE_BROWSER = None
+# Path to an exported Netscape cookies.txt, or None. Separate from the browser
+# setting above because it is a different mechanism with different failure
+# modes: yt-dlp reads a plain file, so none of the DPAPI/locked-store errors
+# the browser chain exists to survive can occur, and there is nothing to fall
+# back THROUGH -- the file either parses or it does not. It takes precedence
+# when set, since choosing a file is a more specific instruction than picking a
+# browser. Only a PATH is held here; cookie values are never read or logged by
+# this module, exactly as with COOKIE_BROWSER.
+COOKIE_FILE = None
 # Set once EVERY browser in the fallback chain has proved unusable this
 # process -- see _run_ytdlp_with_cookie_fallback() below. Deliberately NOT
 # reset by configure_cookies(): once broken this process, it stays broken
@@ -703,7 +712,40 @@ _SUPPORTED_COOKIE_BROWSERS = frozenset({
 })
 
 
-def configure_cookies(use_cookies, browser):
+def _usable_cookie_file(path):
+    """`path` if it is a readable Netscape cookie file, else None (logged).
+
+    Validated here rather than trusted, because the failure is otherwise
+    invisible: yt-dlp given a missing or malformed cookiefile does not
+    necessarily fail loudly, it can simply proceed without the cookies -- which
+    looks exactly like the cookie setting silently not working. Checking the
+    header is enough to tell a real export from a wrong file picked by mistake;
+    validating individual cookie lines would mean reading cookie values, which
+    this module deliberately never does.
+    """
+    if not path:
+        return None
+    try:
+        if not os.path.isfile(path):
+            log.warning('cookie file %r does not exist; continuing without it', path)
+            return None
+        with open(path, 'r', encoding='utf-8', errors='replace') as fh:
+            first = fh.readline()
+        # Both spellings are in the wild: browser extensions emit the first,
+        # curl and several older tools the second.
+        if not (first.startswith('# Netscape HTTP Cookie File')
+                or first.startswith('# HTTP Cookie File')):
+            log.warning('cookie file %r is not in Netscape format; continuing '
+                        'without it', path)
+            return None
+        return path
+    except OSError as exc:
+        log.warning('cookie file %r could not be read (%s); continuing without it',
+                    path, exc)
+        return None
+
+
+def configure_cookies(use_cookies, browser, cookie_file=None):
     """Push gui.py's persisted cookie-support setting into this module.
 
     use_cookies=False (the default, and what happens if this is never
@@ -712,7 +754,17 @@ def configure_cookies(use_cookies, browser):
     cookie support disabled rather than raising -- matching this module's
     existing defensive-failure style (e.g. _load_throttle_data/
     _save_throttle_data) -- so a bad value never reaches _base_opts()."""
-    global USE_BROWSER_COOKIES, COOKIE_BROWSER
+    global USE_BROWSER_COOKIES, COOKIE_BROWSER, COOKIE_FILE
+    # Set before the browser branches below because one of them returns early.
+    # Deliberately NOT gated on use_cookies: that flag is the browser
+    # checkbox's, and a configured file is its own instruction. Keeping them
+    # independent is what lets the file be used with the browser chain left
+    # off, which matters here -- the chain is the path that measurably broke
+    # downloads on this account (see the 2026-08-10 cookie findings), so
+    # falling back into it when a file is unusable would be a downgrade, not a
+    # rescue. An unusable file means cookie-free.
+    COOKIE_FILE = _usable_cookie_file(cookie_file)
+
     if use_cookies and browser and browser.lower() in _SUPPORTED_COOKIE_BROWSERS:
         USE_BROWSER_COOKIES = True
         COOKIE_BROWSER = browser.lower()
@@ -781,6 +833,14 @@ def _base_opts():
         'noplaylist': 1,
         'sleep_interval_requests': 1,
     }
+    if COOKIE_FILE:
+        # yt-dlp's Python-API equivalent of --cookies FILE. Wins over the
+        # browser chain and skips it entirely rather than setting both: yt-dlp
+        # would merge two jars, so the "did the file work" question could not
+        # be answered from a run's behaviour, and that is the exact question
+        # this setting exists to let the user test.
+        opts['cookiefile'] = COOKIE_FILE
+        return opts
     browser = _active_cookie_browser()
     if browser:
         # yt-dlp's Python-API equivalent of --cookies-from-browser: a
