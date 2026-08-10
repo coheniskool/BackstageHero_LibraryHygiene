@@ -205,7 +205,14 @@ def assert_ytdlp_usable(mod):
 # timed and was not close. Because deferred_ytdlp() moved this off the startup
 # path, spending two minutes here now stalls one download rather than holding
 # the whole app shut, so it can afford to cover the observed window.
-_YTDLP_IMPORT_BACKOFF = (1, 2, 4, 8, 15, 30, 60)
+_YTDLP_IMPORT_BACKOFF = (1, 2, 4, 8)
+
+# How long a failed load is trusted before the backoff is paid again. Without
+# it the 2026-08-10 13:01 shape repeats: the app was up and healthy, but the
+# hold had not lifted for its process, so every song walked the whole backoff
+# and the run crawled instead of failing usefully. One song paying it per
+# minute is enough to notice the moment it clears.
+_YTDLP_RETRY_COOLDOWN = 60
 
 
 def import_ytdlp(backoff=_YTDLP_IMPORT_BACKOFF, sleep=time.sleep):
@@ -286,23 +293,45 @@ class _DeferredYtDlp:
     __getattr__.
     """
 
-    def __init__(self):
+    def __init__(self, clock=time.monotonic):
         self._mod = None
+        self._failed_at = None
+        self._clock = clock
 
     def __getattr__(self, name):
         # Only reached for names not already on the instance, so a patched
         # YoutubeDL never triggers a load and a real one is fetched once.
         if self._mod is None:
-            self._mod = import_ytdlp()   # left None if it raises, so this retries
+            self._load()
         return getattr(self._mod, name)
+
+    def _load(self):
+        now = self._clock()
+        # A hold that is still on will still be on a second later, and the
+        # caller here is a download loop working through a queue. Paying the
+        # backoff once per cooldown rather than once per song is the whole
+        # difference between a run that fails visibly and one that crawls.
+        if (self._failed_at is not None
+                and now - self._failed_at < _YTDLP_RETRY_COOLDOWN):
+            raise ImportError(
+                'yt_dlp is still unreadable (retried %.0fs ago). This is '
+                'normally an antivirus scan holding the package; it clears on '
+                'its own. Exclude the yt_dlp folder to stop it recurring.'
+                % (now - self._failed_at))
+        try:
+            self._mod = import_ytdlp()
+        except ImportError:
+            self._failed_at = self._clock()
+            raise
+        self._failed_at = None
 
     def __repr__(self):
         return '<yt_dlp (%s)>' % ('loaded' if self._mod else 'not yet imported')
 
 
-def deferred_ytdlp():
+def deferred_ytdlp(clock=time.monotonic):
     """A yt_dlp stand-in that imports on first use. See _DeferredYtDlp."""
-    return _DeferredYtDlp()
+    return _DeferredYtDlp(clock)
 
 
 # --- File discovery -------------------------------------------------------

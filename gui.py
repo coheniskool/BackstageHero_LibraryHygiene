@@ -45,7 +45,7 @@ from VideoDownload import (
     DEFAULT_START_TIME, get_stored_source, NO_WINDOW,
     SONG_DELAY_MIN, SONG_DELAY_MAX, probe_resolution, scan_song,
     SYNC_MANUAL, dump_video, get_rejected_sources, classify_candidate_title,
-    configure_cookies,
+    configure_cookies, is_usable_cookie_file,
     next_resume_at, get_active_schedule, record_throttle_episode,
     CONSECUTIVE_ERROR_LIMIT,
 )
@@ -2316,7 +2316,70 @@ class App(ctk.CTk):
             checkbox_width=18, checkbox_height=18)
         background_cb.grid(row=1, column=4, padx=4, pady=_row1_pady, sticky='w')
 
+        # Exported cookies.txt -- a separate cookie source from the checkbox
+        # and dropdown to its left, and it overrides them when set. Its own
+        # control because the two are not interchangeable: the browser store
+        # is read live by yt-dlp, this is a file the user exported and can
+        # re-export when the session expires.
+        self._cookie_file_btn = ctk.CTkButton(
+            foot, text='', width=150, height=28, font=ctk.CTkFont(size=11),
+            command=self._on_pick_cookie_file)
+        self._cookie_file_btn.grid(row=1, column=5, padx=(12, 2),
+                                   pady=_row1_pady, sticky='w')
+        self._cookie_file_clear_btn = ctk.CTkButton(
+            foot, text='X', width=28, height=28, font=ctk.CTkFont(size=11),
+            command=self._on_clear_cookie_file)
+        self._cookie_file_clear_btn.grid(row=1, column=6, padx=(0, 12),
+                                         pady=_row1_pady, sticky='w')
+        self._refresh_cookie_file_btn()
+
         self._update_buttons()
+
+    def _refresh_cookie_file_btn(self):
+        """Label the button with the file in use, and hide the clear button
+        when there is nothing to clear.
+
+        Shows the basename rather than the full path: these live in Downloads
+        and the path does not fit, while the name is what the user recognises.
+        The full path is the tooltip-less fallback in the picker itself."""
+        path = self._settings.get('cookie_file') or ''
+        if path:
+            self._cookie_file_btn.configure(
+                text='Cookies: %s' % os.path.basename(path))
+            self._cookie_file_clear_btn.grid()
+        else:
+            self._cookie_file_btn.configure(text='Cookie file...')
+            self._cookie_file_clear_btn.grid_remove()
+
+    def _on_pick_cookie_file(self):
+        path = filedialog.askopenfilename(
+            title='Choose an exported cookies.txt',
+            filetypes=[('Cookie files', '*.txt'), ('All files', '*.*')],
+            parent=self)
+        if not path:
+            return  # Cancel -- no-op, same as _on_choose_image
+        # Rejected here rather than saved and ignored later: yt-dlp handed a
+        # file that is not a cookie export can simply proceed without it, and
+        # from the outside that is indistinguishable from the setting doing
+        # nothing. This is the last moment the user still knows what they
+        # picked.
+        if not is_usable_cookie_file(path):
+            messagebox.showwarning(
+                'Not a cookie file',
+                "That file isn't a Netscape cookie export, so it was not "
+                'applied.\n\nExport one with a "cookies.txt" browser '
+                'extension -- the file should start with the line '
+                '"# Netscape HTTP Cookie File".',
+                parent=self)
+            return
+        self._persist_setting('cookie_file', path)
+        self._push_cookie_config()
+        self._refresh_cookie_file_btn()
+
+    def _on_clear_cookie_file(self):
+        self._persist_setting('cookie_file', '')
+        self._push_cookie_config()
+        self._refresh_cookie_file_btn()
 
     def _persist_setting(self, key, value):
         self._settings[key] = value

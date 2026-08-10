@@ -162,6 +162,8 @@ def test_deferred_ytdlp_imports_once_on_first_attribute_access(monkeypatch):
 def test_deferred_ytdlp_retries_after_a_failed_load(monkeypatch):
     # A failure must not be cached as "broken forever" -- the hold lifts, and
     # the next download has to be able to succeed without restarting the app.
+    # The clock is injected because the retry is deliberately not immediate:
+    # see test_deferred_ytdlp_does_not_repay_the_backoff_for_every_song.
     attempts = []
 
     def flaky(*a, **k):
@@ -173,9 +175,11 @@ def test_deferred_ytdlp_retries_after_a_failed_load(monkeypatch):
         return mod
 
     monkeypatch.setattr(library_common, 'import_ytdlp', flaky)
-    lazy = library_common.deferred_ytdlp()
+    now = [1000.0]
+    lazy = library_common.deferred_ytdlp(clock=lambda: now[0])
     with pytest.raises(ImportError):
         lazy.YoutubeDL
+    now[0] += library_common._YTDLP_RETRY_COOLDOWN + 1
     assert lazy.YoutubeDL == 'sentinel'
 
 
@@ -667,3 +671,54 @@ def test_give_up_warning_truncates_a_pathological_error_message(monkeypatch, cap
     assert give_up
     assert huge_message not in give_up[0]
     assert huge_message[:200] in give_up[0]
+
+
+def test_deferred_ytdlp_does_not_repay_the_backoff_for_every_song(monkeypatch):
+    """The 2026-08-10 13:01 shape: the app was up, the hold had not lifted for
+    its process, and every song in the queue walked the whole backoff. Twelve
+    songs meant twenty-odd minutes of crawling instead of failing usefully."""
+    loads = []
+
+    def always_held(*a, **k):
+        loads.append(1)
+        raise ImportError('hold still on')
+
+    monkeypatch.setattr(library_common, 'import_ytdlp', always_held)
+    now = [1000.0]
+    lazy = library_common.deferred_ytdlp(clock=lambda: now[0])
+
+    for _ in range(5):                       # five songs, one cooldown window
+        with pytest.raises(ImportError):
+            lazy.YoutubeDL
+    assert len(loads) == 1, 'paid the backoff once per song'
+
+    now[0] += library_common._YTDLP_RETRY_COOLDOWN + 1
+    with pytest.raises(ImportError):
+        lazy.YoutubeDL
+    assert len(loads) == 2, 'never retried after the cooldown expired'
+
+
+def test_deferred_ytdlp_recovers_on_the_first_song_after_the_hold_lifts(monkeypatch):
+    # The cooldown must not outlive the fault: once the hold clears, the very
+    # next attempt past it has to succeed, with no app restart.
+    state = {'held': True}
+
+    def flaky(*a, **k):
+        if state['held']:
+            raise ImportError('hold still on')
+        mod = types.ModuleType('yt_dlp')
+        mod.YoutubeDL = 'sentinel'
+        return mod
+
+    monkeypatch.setattr(library_common, 'import_ytdlp', flaky)
+    now = [1000.0]
+    lazy = library_common.deferred_ytdlp(clock=lambda: now[0])
+
+    with pytest.raises(ImportError):
+        lazy.YoutubeDL
+
+    state['held'] = False
+    now[0] += library_common._YTDLP_RETRY_COOLDOWN + 1
+    assert lazy.YoutubeDL == 'sentinel'
+    # And having succeeded, the failure state is cleared, not sticky.
+    assert lazy.YoutubeDL == 'sentinel'

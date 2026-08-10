@@ -154,3 +154,89 @@ def test_falling_back_never_writes_cookie_browser_to_settings(app, monkeypatch):
         vd.configure_cookies(False, None)
         vd._COOKIES_BROKEN = False
         vd._BROKEN_COOKIE_BROWSERS.clear()
+
+
+# --- Cookie-file picker ----------------------------------------------------
+#
+# The control has to reject a wrong file at pick time. yt-dlp given a
+# non-cookie file can just proceed without it, so a bad pick that got saved
+# would look exactly like the setting quietly doing nothing.
+
+NETSCAPE = '# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tPREF\tx\n'
+
+
+@pytest.fixture
+def clean_cookie_file(app):
+    """Leave the shared module-scoped app's cookie_file exactly as found --
+    every other test in this module asserts on app._settings."""
+    before = app._settings.get('cookie_file')
+    yield
+    if before is None:
+        app._settings.pop('cookie_file', None)
+    else:
+        app._settings['cookie_file'] = before
+    app._refresh_cookie_file_btn()
+
+
+def test_picking_a_valid_export_persists_and_pushes_it(
+        app, tmp_path, monkeypatch, clean_cookie_file):
+    export = tmp_path / 'cookies.txt'
+    export.write_text(NETSCAPE, encoding='utf-8')
+    pushed = []
+    monkeypatch.setattr(gui, '_save_settings', lambda data: None)
+    monkeypatch.setattr(gui, 'configure_cookies',
+                        lambda use, browser, cookie_file=None:
+                            pushed.append(cookie_file))
+    monkeypatch.setattr(gui.filedialog, 'askopenfilename',
+                        lambda **kw: str(export))
+
+    app._on_pick_cookie_file()
+
+    assert app._settings['cookie_file'] == str(export)
+    assert pushed[-1] == str(export), 'picked but never pushed into VideoDownload'
+    assert 'cookies.txt' in app._cookie_file_btn.cget('text')
+
+
+def test_picking_a_non_cookie_file_is_refused_and_changes_nothing(
+        app, tmp_path, monkeypatch, clean_cookie_file):
+    app._settings['cookie_file'] = ''
+    junk = tmp_path / 'notes.txt'
+    junk.write_text('not cookies\n', encoding='utf-8')
+    warned = []
+    monkeypatch.setattr(gui, '_save_settings',
+                        lambda data: pytest.fail('saved a rejected file'))
+    monkeypatch.setattr(gui.filedialog, 'askopenfilename', lambda **kw: str(junk))
+    monkeypatch.setattr(gui.messagebox, 'showwarning',
+                        lambda *a, **kw: warned.append(a))
+
+    app._on_pick_cookie_file()
+
+    assert warned, 'rejected silently -- user cannot tell it was ignored'
+    assert app._settings['cookie_file'] == ''
+
+
+def test_cancelling_the_picker_changes_nothing(app, monkeypatch, clean_cookie_file):
+    app._settings['cookie_file'] = ''
+    monkeypatch.setattr(gui, '_save_settings',
+                        lambda data: pytest.fail('saved on cancel'))
+    monkeypatch.setattr(gui.filedialog, 'askopenfilename', lambda **kw: '')
+
+    app._on_pick_cookie_file()
+
+    assert app._settings['cookie_file'] == ''
+
+
+def test_clearing_removes_the_file_and_pushes_the_change(
+        app, monkeypatch, clean_cookie_file):
+    app._settings['cookie_file'] = r'C:\somewhere\cookies.txt'
+    pushed = []
+    monkeypatch.setattr(gui, '_save_settings', lambda data: None)
+    monkeypatch.setattr(gui, 'configure_cookies',
+                        lambda use, browser, cookie_file=None:
+                            pushed.append(cookie_file))
+
+    app._on_clear_cookie_file()
+
+    assert app._settings['cookie_file'] == ''
+    assert pushed[-1] is None, 'cleared in the UI but still live in VideoDownload'
+    assert app._cookie_file_btn.cget('text') == 'Cookie file...'

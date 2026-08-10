@@ -745,6 +745,18 @@ def _usable_cookie_file(path):
         return None
 
 
+def is_usable_cookie_file(path):
+    """True if `path` is a cookie export this module would actually use.
+
+    Public so gui.py can reject a wrong file at the moment it is picked --
+    the point at which the user still knows what they chose -- instead of
+    saving it and leaving them to infer from download behaviour that it was
+    ignored. Same predicate the download path applies, so the dialog cannot
+    disagree with what actually happens.
+    """
+    return _usable_cookie_file(path) is not None
+
+
 def configure_cookies(use_cookies, browser, cookie_file=None):
     """Push gui.py's persisted cookie-support setting into this module.
 
