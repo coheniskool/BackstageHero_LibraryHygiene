@@ -2,6 +2,12 @@
 
 See [`plan.md`](plan.md) for full detail, acceptance criteria, and verification steps.
 
+## ⚠ PRIORITY — added 2026-10-08
+- [x] **Rebase local `main` onto `origin/main`.** *(Done 2026-12-11: rebased with no conflicts, 875 passed, 1 skipped, pushed `f55b5ce..d32d59c` on Aaron's word; backup branch `backup/main-pre-rebase`. The notes below are history.)* Local `main` has diverged: 4 local-only commits (`3562089` yt_dlp import retry, `f4b8be4` open window while yt-dlp unreadable, `96ec82d` exported cookies.txt, `7ff5664` cookie-file picker + backoff) sit on top of an old base, and `origin/main` has 8 commits local lacks (chorus cache self-heal, write-path backstop, non-destructive `ttl_days`, CI test run, ffmpeg in CI, merge `f55b5ce`).
+  - **Keep BackstageHero local for now — do NOT push anything** (the repo is public) until Aaron says so.
+  - Take a backup branch first (`git branch backup/main-pre-rebase`), then `git fetch` and `git rebase origin/main`; expect conflicts in `chorus_client.py`/`gui.py`-adjacent cookie code. Run the full test suite after.
+  - Two worktrees hold **uncommitted** work that is not on any remote: `concurrent-enrichment-protection-0e3d7e` (SPEC edits + new `SPEC-concurrent-enrichment-protection.md`) and `karaoke-library-qol-list-8d98ef` (`gui.py`, +26 lines). Their sessions are deliberately **not** archived, since archiving removes the worktree.
+
 ## Phase 0 — Boundary & foundation
 - [x] **Task 1** — Verify resolver stays on & benign: lookups work, "Share matches" toggle gates reporting, report payload = {chart hash, video id, offset, UUID, confidence, artist, title} only, app self-update stays frozen-gated. *(verify-only, no neutralization; no code changes needed — behavior matched spec)*
 - [x] **Task 2** — `library_common.py`: shared helpers + unified `move_to_review()` primitive (+ `tests/test_library_common.py`, 29 tests).
