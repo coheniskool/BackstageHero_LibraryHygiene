@@ -59,6 +59,7 @@ import dedupe_report
 import static_art
 import library_enrichment
 import songbook
+import video_review
 
 log = logging.getLogger('backstagehero')
 
@@ -2064,6 +2065,12 @@ class App(ctk.CTk):
         ctk.CTkButton(folder_row, text='Change folder',
                       width=115, height=28, font=ctk.CTkFont(size=11),
                       command=self._pick_folder).grid(row=0, column=3)
+        self._review_btn = ctk.CTkButton(
+            folder_row, text='Review videos', state='disabled',
+            width=110, height=28, font=ctk.CTkFont(size=11),
+            fg_color='#313244', hover_color='#414160',
+            command=self._open_video_review)
+        self._review_btn.grid(row=0, column=4, padx=(8, 0))
 
         # Filter / search bar
         fbar = ctk.CTkFrame(self, fg_color=_SURFACE, corner_radius=0, height=50)
@@ -2863,14 +2870,35 @@ class App(ctk.CTk):
             messagebox.showinfo('Nothing to dump', result['detail'])
             return
 
+        self._mark_dumped(song)
+        self._apply_filter()
+        self._export_library_csv()
+        self._status_lbl.configure(text=f'Dumped: {result["detail"]}')
+
+    def _open_video_review(self):
+        songs = [s for s in self._songs if s.has_video]
+        if self._running or self._tool_running or not ffmpegAvailable:
+            return
+        if not songs:
+            messagebox.showinfo('Nothing to review', 'No songs have a video yet.')
+            return
+        video_review.VideoReviewDialog(self, songs,
+                                       on_dumped=self._mark_dumped,
+                                       on_close=self._on_review_closed)
+
+    def _mark_dumped(self, song: Song):
         song.has_video = False
         song.res       = '-'
         song.status    = 'Dumped - will re-download'
         song.stag      = 'dim'
         self._update_row(song)
+
+    def _on_review_closed(self, dumped):
+        if not dumped:
+            return
         self._apply_filter()
         self._export_library_csv()
-        self._status_lbl.configure(text=f'Dumped: {result["detail"]}')
+        self._status_lbl.configure(text=f'Review: deleted {dumped} video(s)')
 
     def _open_sync_editor(self, song: Song):
         def on_save(ms: int, share: bool):
@@ -2997,6 +3025,13 @@ class App(ctk.CTk):
         can_generate_songbook = (bool(self._songs_folder) and bool(self._songs)
                                  and not self._running and not self._tool_running)
         self._songbook_btn.configure(state='normal' if can_generate_songbook else 'disabled')
+        # same conditions as the songbook (a loaded, idle library), plus
+        # ffmpeg for the snapshots. Looked up via __dict__ for the same
+        # bare-instance tests described in _set_background_mode.
+        review_btn = self.__dict__.get('_review_btn')
+        if review_btn is not None:
+            review_btn.configure(
+                state='normal' if can_generate_songbook and ffmpegAvailable else 'disabled')
 
     _BIG_BATCH = 25   # confirm before kicking off a run this large
 
