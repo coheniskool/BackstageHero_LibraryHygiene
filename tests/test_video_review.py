@@ -26,7 +26,7 @@ def test_move_crosses_screens_and_clamps():
 
 
 @needs_ffmpeg
-def test_space_dumps_only_the_highlighted_video_once_loaded(tmp_path):
+def test_marked_videos_are_deleted_only_after_confirming(tmp_path):
     tk = pytest.importorskip('tkinter')
     songs = []
     for name in ('a', 'b'):
@@ -48,8 +48,8 @@ def test_space_dumps_only_the_highlighted_video_once_loaded(tmp_path):
         root, songs, on_dumped=dumped.append, on_close=closed.append,
         thumb_size=(160, 90))
     try:
-        dialog.dump_current()                      # nothing loaded yet
-        assert (tmp_path / 'a' / 'video.mp4').exists()
+        dialog.toggle_mark()                       # nothing loaded yet
+        assert not dialog._marked
 
         deadline = time.time() + 30
         while len(dialog._sheets) < 2 and time.time() < deadline:
@@ -57,13 +57,24 @@ def test_space_dumps_only_the_highlighted_video_once_loaded(tmp_path):
             time.sleep(0.05)
         assert all(dialog._sheets[i] is not None for i in (0, 1))
 
-        dialog.dump_current()
-        dialog.dump_current()                      # repeat press is a no-op
+        dialog.toggle_mark()
+        dialog._go(1)
+        dialog.toggle_mark()
+        dialog.confirm_delete()                    # Enter while browsing
+        dialog.finish()                            # Esc -> check screen
+        assert dialog._view == [0, 1]
+        assert (tmp_path / 'a' / 'video.mp4').exists()
+
+        dialog.back_to_browsing()
+        assert dialog._index == 1 and dialog._marked == {0, 1}
+        dialog.finish()
+        dialog._go(1)
+        dialog.toggle_mark()                       # keep b after all
+        dialog.confirm_delete()
+
         assert not (tmp_path / 'a' / 'video.mp4').exists()
         assert (tmp_path / 'b' / 'video.mp4').exists()
         assert 'vid_a' in (tmp_path / 'a' / 'song.ini').read_text()
-        assert dumped == [songs[0]]
-        dialog.close()
-        assert closed == [1]
+        assert dumped == [songs[0]] and closed == [1]
     finally:
         root.destroy()

@@ -80,12 +80,13 @@ def contact_sheet(video_path, width, height):
 
 
 class VideoReviewDialog(tk.Toplevel):
-    """Arrows move, Space dumps the highlighted video, Esc closes.
+    """Two screens: mark the wrong videos, then check them before deleting.
 
-    Space acts immediately -- no confirmation, that is the point of the screen.
-    The guard against accidents is that a box cannot be dumped until its
-    snapshots have loaded, and the highlight never advances on its own, so a
-    held key cannot walk through the library deleting it.
+    Browsing: arrows move, Space marks or unmarks, Esc finishes -- straight
+    out if nothing is marked, otherwise to the confirmation screen.
+    Confirming: only the marked videos are shown. Space unmarks one to keep
+    it, Enter deletes what is still marked, Backspace returns to browsing and
+    Esc leaves without deleting. Nothing is deleted anywhere else.
     """
 
     def __init__(self, parent, songs, on_dumped=None, on_close=None,
@@ -94,7 +95,11 @@ class VideoReviewDialog(tk.Toplevel):
         self._songs = list(songs)
         self._on_dumped = on_dumped
         self._on_close = on_close
-        self._index = 0
+        self._index = 0        # position within self._view
+        self._view = range(len(self._songs))   # song indices on show
+        self._confirming = False
+        self._browse_index = 0
+        self._marked = set()
         self._sheets = {}      # index -> PIL image, or None if it would not decode
         self._futures = {}     # index -> Future
         self._dumped = set()
@@ -112,9 +117,11 @@ class VideoReviewDialog(tk.Toplevel):
         self._build()
         for key in _STEP:
             self.bind(f'<{key}>', self._on_arrow)
-        self.bind('<space>', lambda _e: self.dump_current())
-        self.bind('<Escape>', lambda _e: self.close())
-        self.protocol('WM_DELETE_WINDOW', self.close)
+        self.bind('<space>', lambda _e: self.toggle_mark())
+        self.bind('<Return>', lambda _e: self.confirm_delete())
+        self.bind('<BackSpace>', lambda _e: self.back_to_browsing())
+        self.bind('<Escape>', lambda _e: self.finish())
+        self.protocol('WM_DELETE_WINDOW', self.finish)
 
         self._show_page()
         self._poll_id = self.after(100, self._poll)
@@ -166,9 +173,8 @@ class VideoReviewDialog(tk.Toplevel):
             caption.pack(fill='x')
             image.bind('<Button-1>', lambda _e, i=n: self._select_cell(i))
             self._cells.append((box, image, caption))
-        self._footer = tk.Label(
-            self, bg=_BG, fg=_SUBTEXT, font=('Segoe UI', 10),
-            text='Arrows: move    Space: delete wrong video    Esc: close')
+        self._footer = tk.Label(self, bg=_BG, fg=_SUBTEXT,
+                                font=('Segoe UI', 10))
         self._footer.pack(pady=(2, 6))
 
     # -- paging and loading
@@ -180,7 +186,7 @@ class VideoReviewDialog(tk.Toplevel):
     def _show_page(self):
         start = self._page_start
         # this screen first, then the next one so paging forward is instant
-        wanted = range(start, min(start + PAGE * 2, len(self._songs)))
+        wanted = self._view[start:start + PAGE * 2]
         for i, future in list(self._futures.items()):
             if i not in wanted and future.cancel():
                 del self._futures[i]
@@ -191,11 +197,26 @@ class VideoReviewDialog(tk.Toplevel):
         self._photos = [None] * PAGE
         for n in range(PAGE):
             self._draw(n)
-        pages = (len(self._songs) - 1) // PAGE + 1
-        self._header.configure(
-            text=f'Screen {start // PAGE + 1} of {pages}  ·  '
-                 f'{len(self._songs)} videos  ·  {len(self._dumped)} deleted')
+        self._show_status()
         self._highlight()
+
+    def _show_status(self, message=None, color=_SUBTEXT):
+        screen = self._page_start // PAGE + 1
+        pages = (len(self._view) - 1) // PAGE + 1
+        count = len(self._marked)
+        if self._confirming:
+            header = (f'CHECK BEFORE DELETING  ·  {count} marked  ·  '
+                      f'screen {screen} of {pages}')
+            keys = (f'Enter: delete {count}    Space: keep / re-mark    '
+                    'Backspace: back    Esc: close without deleting')
+        else:
+            header = (f'Screen {screen} of {pages}  ·  '
+                      f'{len(self._songs)} videos  ·  {count} marked')
+            keys = ('Arrows: move    Space: mark wrong video    '
+                    'Esc: finish and check marked')
+        self._header.configure(text=header,
+                               fg=_HILITE if self._confirming else _TEXT)
+        self._footer.configure(text=message or keys, fg=color)
 
     def _load(self, index, path):
         try:
@@ -209,28 +230,39 @@ class VideoReviewDialog(tk.Toplevel):
         while not self._results.empty():
             index, sheet = self._results.get()
             self._sheets[index] = sheet
-            n = index - self._page_start
-            if 0 <= n < PAGE:
-                self._draw(n)
+            if index in self._view:
+                n = self._view.index(index) - self._page_start
+                if 0 <= n < PAGE:
+                    self._draw(n)
         self._poll_id = self.after(100, self._poll)
 
     def _draw(self, n):
         _box, image, caption = self._cells[n]
-        i = self._page_start + n
+        position = self._page_start + n
         photo = None
         text = ''
         label = ''
         color = _SUBTEXT
-        if i < len(self._songs):
+        if position < len(self._view):
+            i = self._view[position]
             label = self._songs[i].label
             if i in self._dumped:
                 text, color = 'DELETED', _RED
             elif i not in self._sheets:
                 text = 'loading…'
-            elif self._sheets[i] is None:
-                text = 'no preview'
             else:
-                photo = ImageTk.PhotoImage(self._sheets[i], master=self)
+                sheet = self._sheets[i]
+                if sheet is None:
+                    text = 'no preview'
+                if i in self._marked:
+                    text, color = 'WILL DELETE', 'white'
+                    if sheet is not None:
+                        red = Image.new('RGB', sheet.size, (200, 30, 60))
+                        sheet = Image.blend(sheet, red, 0.5)
+                elif self._confirming:
+                    text, color = 'KEEPING', _HILITE
+                if sheet is not None:
+                    photo = ImageTk.PhotoImage(sheet, master=self)
         self._photos[n] = photo
         image.configure(image=photo or self._blank, text=text, fg=color)
         caption.configure(text=label)
@@ -254,29 +286,64 @@ class VideoReviewDialog(tk.Toplevel):
             self._highlight()
 
     def _on_arrow(self, event):
-        self._go(move(self._index, event.keysym, len(self._songs)))
+        self._go(move(self._index, event.keysym, len(self._view)))
 
     def _select_cell(self, n):
-        i = self._page_start + n
-        if i < len(self._songs):
-            self._go(i)
+        position = self._page_start + n
+        if position < len(self._view):
+            self._go(position)
 
-    def dump_current(self):
-        i = self._index
+    def toggle_mark(self):
+        i = self._view[self._index]
         # unloaded means unseen -- and ffmpeg may still hold the file open
         if i in self._dumped or i not in self._sheets:
             return
-        song = self._songs[i]
-        result = dump_video(song.folder)
-        if result['status'] != 'dumped':
-            self._footer.configure(
-                text=f'Could not delete {song.label}: {result["detail"]}', fg=_RED)
+        self._marked ^= {i}
+        self._draw(self._index - self._page_start)
+        self._show_status()
+
+    def finish(self):
+        """Esc: out if there is nothing to lose, else check the marks first."""
+        if self._confirming or not self._marked:
+            self.close()
             return
-        self._dumped.add(i)
-        if self._on_dumped:
-            self._on_dumped(song)
+        self._confirming = True
+        self._browse_index = self._index
+        self._view = sorted(self._marked)
+        self._index = 0
         self._show_page()
-        self._footer.configure(text=f'{song.label}: {result["detail"]}', fg=_TEXT)
+
+    def back_to_browsing(self):
+        if not self._confirming:
+            return
+        self._confirming = False
+        self._view = range(len(self._songs))
+        self._index = self._browse_index
+        self._show_page()
+
+    def confirm_delete(self):
+        """Delete what is still marked. Only reachable from the check screen."""
+        if not self._confirming:
+            return
+        failures = []
+        for i in sorted(self._marked):
+            song = self._songs[i]
+            result = dump_video(song.folder)
+            if result['status'] != 'dumped':
+                failures.append(f'{song.label}: {result["detail"]}')
+                continue
+            self._marked.discard(i)
+            self._dumped.add(i)
+            if self._on_dumped:
+                self._on_dumped(song)
+        if not failures:
+            self.close()
+            return
+        # stay put so the failures are seen; they remain marked for a retry
+        self._show_page()
+        self._show_status(
+            f'Could not delete {len(failures)}. {failures[0]}    '
+            '(Enter: retry    Esc: close)', _RED)
 
     def close(self):
         if self._closed:
