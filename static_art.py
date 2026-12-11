@@ -47,6 +47,10 @@ _RESAMPLE = getattr(getattr(Image, 'Resampling', Image), 'LANCZOS', None) if Ima
 # video. Follows the existing backstagehero_source / _res / _sync convention.
 VIDEO_MARKER_KEY = 'backstagehero_video'
 VIDEO_MARKER_STATIC_ART = 'static_art'
+# set only when the conversion made album.png itself; the video marker is
+# written even when the song kept art it already had
+ART_MARKER_KEY = 'backstagehero_art'
+ART_MARKER_EXTRACTED = 'extracted'
 
 # Clone Hero's recognized album-art filenames, in the order we'd prefer to find
 # them. Existing art is never overwritten, so this is only used to answer
@@ -380,7 +384,7 @@ def _find_album_art(song_dir):
     return None
 
 
-def _write_static_art_marker(song_dir):
+def _write_static_art_marker(song_dir, extracted):
     """Record backstagehero_video = static_art in song.ini. True on success.
 
     Imported lazily because VideoDownload imports this module for its
@@ -391,8 +395,10 @@ def _write_static_art_marker(song_dir):
     """
     try:
         import VideoDownload
-        return bool(VideoDownload.set_ini_values(
-            song_dir, {VIDEO_MARKER_KEY: VIDEO_MARKER_STATIC_ART}))
+        values = {VIDEO_MARKER_KEY: VIDEO_MARKER_STATIC_ART}
+        if extracted:
+            values[ART_MARKER_KEY] = ART_MARKER_EXTRACTED
+        return bool(VideoDownload.set_ini_values(song_dir, values))
     except Exception as e:
         log.error(f'could not write static-art marker for {song_dir}: {e}')
         return False
@@ -487,7 +493,7 @@ def convert_to_album_art(song_dir, dry_run=False):
     #    just promoted so a failed conversion leaves nothing behind; only art
     #    this call created is removed (art_tmp is None when the song already
     #    had its own), so a user's existing album.png is never touched.
-    if not _write_static_art_marker(song_dir):
+    if not _write_static_art_marker(song_dir, art_tmp is not None):
         if art_tmp is not None:
             (song_dir / 'album.png').unlink(missing_ok=True)
         return {'status': 'failed',

@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageTk
 
 import static_art
-from VideoDownload import NO_WINDOW, dump_video
+from VideoDownload import NO_WINDOW, dump_video, get_stored_source
 
 log = logging.getLogger('backstagehero')
 
@@ -44,6 +44,15 @@ def move(index, key, total):
     screen lands on the neighbouring one, since screens are just slices of
     one long list."""
     return min(max(index + _STEP[key], 0), total - 1)
+
+
+def _signature(video_path):
+    """(size, mtime) identifying the file on disk, or None if it is gone."""
+    try:
+        st = Path(video_path).stat()
+    except OSError:
+        return None
+    return st.st_size, st.st_mtime_ns
 
 
 def _frame(video_path, timestamp, width, height):
@@ -103,6 +112,9 @@ class VideoReviewDialog(tk.Toplevel):
         self._sheets = {}      # index -> PIL image, or None if it would not decode
         self._futures = {}     # index -> Future
         self._dumped = set()
+        self._reviewed = {}    # index -> _signature of the file previewed
+        self._no_source = set()    # marked, with no ID to re-fetch by
+        self._screens_shown = set()    # check screens, by first position
         self._results = queue.Queue()
         self._pool = ThreadPoolExecutor(max_workers=4)
         self._photos = []
@@ -185,6 +197,8 @@ class VideoReviewDialog(tk.Toplevel):
 
     def _show_page(self):
         start = self._page_start
+        if self._confirming:
+            self._screens_shown.add(start)
         # this screen first, then the next one so paging forward is instant
         wanted = self._view[start:start + PAGE * 2]
         for i, future in list(self._futures.items()):
@@ -219,16 +233,18 @@ class VideoReviewDialog(tk.Toplevel):
         self._footer.configure(text=message or keys, fg=color)
 
     def _load(self, index, path):
+        # taken first, so a swap while ffmpeg is reading still counts
+        signature = _signature(path)
         try:
             sheet = contact_sheet(path, *self._size)
         except Exception:
             log.exception('review snapshots failed: %s', path)
             sheet = None
-        self._results.put((index, sheet))
+        self._results.put((index, sheet, signature))
 
     def _poll(self):
         while not self._results.empty():
-            index, sheet = self._results.get()
+            index, sheet, self._reviewed[index] = self._results.get()
             self._sheets[index] = sheet
             if index in self._view:
                 n = self._view.index(index) - self._page_start
@@ -256,6 +272,8 @@ class VideoReviewDialog(tk.Toplevel):
                     text = 'no preview'
                 if i in self._marked:
                     text, color = 'WILL DELETE', 'white'
+                    if self._confirming and i in self._no_source:
+                        text += '\nNO SOURCE ID\ncannot re-download it'
                     if sheet is not None:
                         red = Image.new('RGB', sheet.size, (200, 30, 60))
                         sheet = Image.blend(sheet, red, 0.5)
@@ -311,6 +329,9 @@ class VideoReviewDialog(tk.Toplevel):
         self._browse_index = self._index
         self._view = sorted(self._marked)
         self._index = 0
+        self._screens_shown = set()
+        self._no_source = {i for i in self._view
+                           if not get_stored_source(self._songs[i].folder)}
         self._show_page()
 
     def back_to_browsing(self):
@@ -325,9 +346,25 @@ class VideoReviewDialog(tk.Toplevel):
         """Delete what is still marked. Only reachable from the check screen."""
         if not self._confirming:
             return
+        unseen = [start for start in range(0, len(self._view), PAGE)
+                  if start not in self._screens_shown]
+        if unseen:
+            self._show_status(
+                f'Nothing deleted yet: check screen {unseen[0] // PAGE + 1} '
+                'first (arrow keys), then press Enter.', _HILITE)
+            return
         failures = []
         for i in sorted(self._marked):
             song = self._songs[i]
+            now = _signature(Path(song.folder) / 'video.mp4')
+            if now is not None and now != self._reviewed.get(i):
+                # not the file that was marked: unmark it and preview afresh
+                self._marked.discard(i)
+                del self._sheets[i]
+                self._futures.pop(i, None)
+                failures.append(f'{song.label}: the video changed since you '
+                                'reviewed it, so it was kept')
+                continue
             result = dump_video(song.folder)
             if result['status'] != 'dumped':
                 failures.append(f'{song.label}: {result["detail"]}')

@@ -96,7 +96,8 @@ def test_dumping_undoes_a_static_art_conversion(tmp_path):
     (tmp_path / 'song.ini').write_text(
         f'[song]\nname = Test\nartist = Someone\n'
         f'backstagehero_source = lyricvid\n'
-        f'{vd.static_art.VIDEO_MARKER_KEY} = {vd.static_art.VIDEO_MARKER_STATIC_ART}\n',
+        f'{vd.static_art.VIDEO_MARKER_KEY} = {vd.static_art.VIDEO_MARKER_STATIC_ART}\n'
+        f'{vd.static_art.ART_MARKER_KEY} = {vd.static_art.ART_MARKER_EXTRACTED}\n',
         encoding='utf-8')
     (tmp_path / 'album.png').write_bytes(b'extracted frame')
 
@@ -193,3 +194,42 @@ def test_a_dumped_video_is_not_reinstated_by_the_community_resolver(tmp_path, mo
 
     vd.process_download(str(tmp_path), 'Test', vd.quality_format(720),
                         sync_ready=False, replace=False)
+
+
+def test_art_that_predates_a_conversion_survives_a_dump(tmp_path, monkeypatch):
+    """The conversion keeps existing art but still writes the marker, so the
+    marker alone does not make album.png ours to delete."""
+    folder = _song(tmp_path)
+    (folder / 'album.png').write_bytes(b'the users own artwork')
+    monkeypatch.setattr(vd.static_art, '_probe_static_video_verdict',
+                        lambda p: ('static', 100.0))
+    assert vd.static_art.convert_to_album_art(folder)['status'] == 'converted'
+    (folder / 'video.mp4').write_bytes(b'a later re-download')
+
+    vd.dump_video(folder)
+
+    assert (folder / 'album.png').read_bytes() == b'the users own artwork'
+
+
+def test_art_the_conversion_extracted_is_removed_by_a_dump(tmp_path, monkeypatch):
+    folder = _song(tmp_path)
+    monkeypatch.setattr(vd.static_art, '_probe_static_video_verdict',
+                        lambda p: ('static', 100.0))
+    monkeypatch.setattr(vd.static_art, '_extract_frame_png', lambda p, t: b'frame')
+    assert vd.static_art.convert_to_album_art(folder)['status'] == 'converted'
+
+    vd.dump_video(folder)
+
+    assert not (folder / 'album.png').exists()
+
+
+def test_non_utf8_bytes_in_song_ini_survive_a_rewrite(tmp_path):
+    (tmp_path / 'song.ini').write_bytes(
+        b'[song]\nartist = Mot\xf6rhead\nname = x\x85y\nbackstagehero_source = v\n')
+    (tmp_path / 'video.mp4').write_bytes(b'x')
+
+    assert vd.dump_video(tmp_path)['status'] == 'dumped'
+
+    written = (tmp_path / 'song.ini').read_bytes()
+    assert b'artist = Mot\xf6rhead' in written
+    assert b'name = x\x85y' in written

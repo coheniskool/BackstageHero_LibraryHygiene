@@ -523,9 +523,9 @@ def cleanup_temp_files(folder):
             pass
 
 
-def _read_text(path):
+def _read_text(path, errors='replace'):
     # utf-8-sig handles the BOM some song.ini/.chart files have
-    with open(path, encoding='utf-8-sig', errors='replace') as f:
+    with open(path, encoding='utf-8-sig', errors=errors) as f:
         return f.read()
 
 
@@ -609,7 +609,9 @@ def set_ini_values(folder, values):
     Preserves everything else - comments, casing, order. Returns False if no [song] section."""
     path = os.path.join(folder, 'song.ini')
     try:
-        text = _read_text(path)
+        # surrogateescape here and on the write: a cp1252 name must come out
+        # byte for byte, not as U+FFFD
+        text = _read_text(path, errors='surrogateescape')
     except Exception:
         return False
 
@@ -645,7 +647,7 @@ def set_ini_values(folder, values):
         lines[sec_start + 1:sec_start + 1] = inserts
 
     tmp = os.path.join(folder, 'song.ini.tmp')
-    with open(tmp, 'w', encoding='utf-8') as f:
+    with open(tmp, 'w', encoding='utf-8', errors='surrogateescape') as f:
         f.write(''.join(lines))
     os.replace(tmp, path)
     return True
@@ -1605,6 +1607,10 @@ def dump_video(folder):
         # has to undo that too, or the song stays permanently skipped and the
         # picture the user didn't want stays on disk.
         values[static_art.VIDEO_MARKER_KEY] = ''
+    own_art = (was_converted and section.get(static_art.ART_MARKER_KEY)
+               == static_art.ART_MARKER_EXTRACTED)
+    if own_art:
+        values[static_art.ART_MARKER_KEY] = ''
 
     try:
         written = set_ini_values(folder, values)
@@ -1626,9 +1632,9 @@ def dump_video(folder):
             return {'status': 'failed',
                     'detail': f'video.mp4 could not be removed ({e}); '
                               f'the upload is recorded as rejected either way'}
-    if was_converted:
-        # only art this app extracted -- the marker is what says so. A user's
-        # own album art was never touched by the conversion and isn't now.
+    if own_art:
+        # only art this app extracted. A user's own album art was never
+        # touched by the conversion and isn't now.
         art = os.path.join(folder, 'album.png')
         if os.path.exists(art):
             try:

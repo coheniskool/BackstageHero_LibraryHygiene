@@ -4,6 +4,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 import video_review
 
@@ -78,3 +79,88 @@ def test_marked_videos_are_deleted_only_after_confirming(tmp_path):
         assert dumped == [songs[0]] and closed == [1]
     finally:
         root.destroy()
+
+
+@pytest.fixture
+def open_dialog(tmp_path, monkeypatch):
+    """A review dialog over fake videos, with the snapshots stubbed out so no
+    ffmpeg is needed. Returns open(sources) -> (dialog, folders), one song per
+    entry; a None entry gets no stored source ID."""
+    tk = pytest.importorskip('tkinter')
+    monkeypatch.setattr(video_review, 'contact_sheet',
+                        lambda path, w, h: Image.new('RGB', (w, h)))
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip('no display')
+
+    def _load_all(dialog, count):
+        deadline = time.time() + 30
+        while len(dialog._sheets) < count and time.time() < deadline:
+            dialog._show_page()
+            root.update()
+            time.sleep(0.05)
+        assert len(dialog._sheets) >= count
+
+    def _open(sources):
+        songs = []
+        for n, source in enumerate(sources):
+            folder = tmp_path / f's{n:02}'
+            folder.mkdir()
+            line = f'backstagehero_source = {source}\n' if source else ''
+            (folder / 'song.ini').write_text('[song]\nname = x\n' + line)
+            (folder / 'video.mp4').write_bytes(b'original')
+            songs.append(SimpleNamespace(folder=str(folder), label=folder.name))
+        dialog = video_review.VideoReviewDialog(root, songs, thumb_size=(160, 90))
+        # a dialog only requests two screens ahead, so visit each one
+        for start in range(0, len(songs), video_review.PAGE):
+            dialog._go(start)
+            _load_all(dialog, min(start + video_review.PAGE, len(songs)))
+        dialog._go(0)
+        return dialog, [tmp_path / s.label for s in songs]
+
+    yield _open
+    root.destroy()
+
+
+def _mark_all(dialog, count):
+    for i in range(count):
+        dialog._go(i)
+        dialog.toggle_mark()
+
+
+def test_check_screen_flags_videos_with_no_stored_source(open_dialog):
+    dialog, _ = open_dialog(['vid_a', None])
+    _mark_all(dialog, 2)
+    dialog.finish()
+
+    assert 'NO SOURCE' not in dialog._cells[0][1].cget('text')
+    assert 'NO SOURCE' in dialog._cells[1][1].cget('text')
+
+
+def test_a_video_changed_since_review_is_not_deleted(open_dialog):
+    dialog, (folder,) = open_dialog(['old'])
+    _mark_all(dialog, 1)
+    dialog.finish()
+    (folder / 'video.mp4').write_bytes(b'a newer and different video')
+
+    dialog.confirm_delete()
+    dialog.confirm_delete()                        # a retry must not take it
+
+    assert (folder / 'video.mp4').read_bytes() == b'a newer and different video'
+    assert 'old' in (folder / 'song.ini').read_text()
+    assert 'backstagehero_rejected' not in (folder / 'song.ini').read_text()
+
+
+def test_nothing_is_deleted_until_every_check_screen_was_shown(open_dialog):
+    count = video_review.PAGE + 1
+    dialog, folders = open_dialog(['v'] * count)
+    _mark_all(dialog, count)
+    dialog.finish()
+
+    dialog.confirm_delete()
+    assert all((f / 'video.mp4').exists() for f in folders)
+
+    dialog._go(video_review.PAGE)                  # look at screen 2
+    dialog.confirm_delete()
+    assert not any((f / 'video.mp4').exists() for f in folders)
