@@ -1582,11 +1582,17 @@ def dump_video(folder):
     """
     folder = str(folder)
     video_path = os.path.join(folder, 'video.mp4')
-    section = _read_ini_section(folder) or {}
-    marker = section.get(static_art.VIDEO_MARKER_KEY.lower()) or None
+    section = _read_ini_section(folder)
+    marker = (section or {}).get(static_art.VIDEO_MARKER_KEY.lower()) or None
     was_converted = marker == static_art.VIDEO_MARKER_STATIC_ART
     if not os.path.exists(video_path) and not was_converted:
         return {'status': 'nothing_to_dump', 'detail': 'this song has no video'}
+    # set_ini_values edits line by line, so it would happily blank the source ID
+    # in a file whose ID we couldn't read and therefore can't record as rejected
+    if section is None:
+        return {'status': 'failed',
+                'detail': 'song.ini is missing, unreadable or has no [song] '
+                          'section - nothing was removed'}
 
     vid = get_stored_source(folder, section)
     values = {'backstagehero_source': ''}
@@ -1600,7 +1606,13 @@ def dump_video(folder):
         # picture the user didn't want stays on disk.
         values[static_art.VIDEO_MARKER_KEY] = ''
 
-    if not set_ini_values(folder, values):
+    try:
+        written = set_ini_values(folder, values)
+    except OSError as e:
+        log.error('could not record dumped video in %s: %s', folder, e)
+        return {'status': 'failed',
+                'detail': f'song.ini could not be written ({e}) - nothing was removed'}
+    if not written:
         return {'status': 'failed',
                 'detail': 'song.ini has no [song] section - nothing was removed'}
 

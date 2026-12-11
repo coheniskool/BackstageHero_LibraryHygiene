@@ -59,6 +59,35 @@ def test_a_broken_song_ini_removes_nothing(tmp_path):
     assert (tmp_path / 'video.mp4').exists()
 
 
+def test_an_unparseable_song_ini_changes_nothing(tmp_path):
+    """One stray line makes the file unreadable but still line-editable, which
+    used to blank the source ID and delete the video with no rejection."""
+    folder = _song(tmp_path, extra='a stray line with no equals sign\n')
+    before = (folder / 'song.ini').read_bytes()
+
+    result = vd.dump_video(folder)
+
+    assert result['status'] == 'failed'
+    assert (folder / 'video.mp4').exists()
+    assert (folder / 'song.ini').read_bytes() == before
+
+
+def test_an_unwritable_song_ini_is_reported_not_raised(tmp_path, monkeypatch):
+    """A read-only or locked song.ini must not escape as an exception: the
+    review grid deletes in a loop, and a raise abandons the rest of the batch."""
+    folder = _song(tmp_path)
+
+    def _denied(*a, **k):
+        raise PermissionError('access is denied')
+    monkeypatch.setattr(vd.os, 'replace', _denied)
+
+    result = vd.dump_video(folder)
+
+    assert result['status'] == 'failed'
+    assert 'access is denied' in result['detail']
+    assert (folder / 'video.mp4').exists()
+
+
 def test_dumping_undoes_a_static_art_conversion(tmp_path):
     """The lyric-video case from the request: static-art detection turned the
     upload into album art, and the user doesn't want that picture. Dumping has
