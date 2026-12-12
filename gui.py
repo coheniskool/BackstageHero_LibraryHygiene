@@ -1043,9 +1043,9 @@ _LIBRARY_TOOLS = (
      'Fills blank song.ini fields (year/genre/charter/album) from a '
      'confident Chorus Encore match. Never overwrites an existing value.'),
     ('find_duplicates', 'Find duplicates',
-     'Finds duplicate charts of the same song, scores each copy, and moves '
-     'everything but the best-scoring keeper to _duplicates_review/. Never '
-     'deletes anything.'),
+     'Lists songs that look like duplicate charts. Moving copies is turned '
+     'off until the audio comparison is proven reliable. Never deletes '
+     'anything.'),
     ('find_static_art', 'Find static album-art videos',
      'Detects videos that are just an album cover held for the whole song, '
      'converts them to album art, and removes the video. Anything uncertain '
@@ -1121,6 +1121,9 @@ def _format_tool_summary(key, counts, dry_run):
         body = (f"{counts.get('resolved', 0)} resolved, "
                 f"{counts.get('skipped_all_ineligible', 0)} unscanned, "
                 f"{counts.get('skipped_not_confirmed', 0)} unconfirmed")
+        if counts.get('comparison_unavailable'):
+            body = (f"{counts.get('skipped_not_confirmed', 0)} possible duplicate group(s) "
+                    'logged, nothing moved')
     elif key == 'find_static_art':
         body = (f"{counts.get('converted', 0)} converted, "
                 f"{counts.get('near_static', 0)} near-static (reported), "
