@@ -39,3 +39,4 @@ resolver/data/
 *.sqlite3-wal
 *.sqlite3-shm
 admin_token.txt
+library-test/
