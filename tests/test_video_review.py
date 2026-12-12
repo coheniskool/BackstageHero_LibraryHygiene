@@ -164,3 +164,26 @@ def test_nothing_is_deleted_until_every_check_screen_was_shown(open_dialog):
     dialog._go(video_review.PAGE)                  # look at screen 2
     dialog.confirm_delete()
     assert not any((f / 'video.mp4').exists() for f in folders)
+
+
+def test_flagged_songs_keeps_listed_videos_likely_wrong_first(tmp_path):
+    songs = [SimpleNamespace(folder=str(tmp_path / n), has_video=n != 'novideo')
+             for n in ('suspect', 'wrong', 'unlisted', 'novideo')]
+    listing = tmp_path / 'flags.csv'
+    rows = [('suspect', 'suspect'), ('wrong', 'likely_wrong'),
+            ('novideo', 'suspect'), ('gone', 'suspect')]
+    listing.write_text(
+        'folder,verdict\n' + ''.join(f'{tmp_path / n},{v}\n' for n, v in rows),
+        encoding='utf-8-sig')
+
+    found, unmatched = video_review.flagged_songs(listing, songs)
+
+    assert found == [songs[1], songs[0]]
+    assert unmatched == 2
+
+
+def test_flagged_songs_rejects_a_list_without_folders(tmp_path):
+    listing = tmp_path / 'flags.csv'
+    listing.write_text('name\nx\n')
+    with pytest.raises(ValueError):
+        video_review.flagged_songs(listing, [])

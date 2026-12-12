@@ -2071,6 +2071,12 @@ class App(ctk.CTk):
             fg_color='#313244', hover_color='#414160',
             command=self._open_video_review)
         self._review_btn.grid(row=0, column=4, padx=(8, 0))
+        self._flagged_btn = ctk.CTkButton(
+            folder_row, text='Review flagged list', state='disabled',
+            width=130, height=28, font=ctk.CTkFont(size=11),
+            fg_color='#313244', hover_color='#414160',
+            command=self._open_flagged_review)
+        self._flagged_btn.grid(row=0, column=5, padx=(8, 0))
 
         # Filter / search bar
         fbar = ctk.CTkFrame(self, fg_color=_SURFACE, corner_radius=0, height=50)
@@ -2882,6 +2888,32 @@ class App(ctk.CTk):
         if not songs:
             messagebox.showinfo('Nothing to review', 'No songs have a video yet.')
             return
+        self._show_review(songs)
+
+    def _open_flagged_review(self):
+        if self._running or self._tool_running or not ffmpegAvailable:
+            return
+        path = filedialog.askopenfilename(
+            title='Pick a list of flagged videos',
+            filetypes=[('CSV list', '*.csv'), ('All files', '*.*')])
+        if not path:
+            return
+        try:
+            songs, unmatched = video_review.flagged_songs(path, self._songs)
+        except (OSError, ValueError, csv.Error) as e:
+            messagebox.showerror('Could not read the list', str(e))
+            return
+        if not songs:
+            messagebox.showinfo(
+                'Nothing to review',
+                'None of the listed folders is a song with a video in this library.')
+            return
+        self._status_lbl.configure(
+            text=f'Flagged review: {len(songs)} video(s), {unmatched} listed '
+                 'folder(s) skipped (no video in this library)')
+        self._show_review(songs)
+
+    def _show_review(self, songs):
         video_review.VideoReviewDialog(self, songs,
                                        on_dumped=self._mark_dumped,
                                        on_close=self._on_review_closed)
@@ -3028,10 +3060,11 @@ class App(ctk.CTk):
         # same conditions as the songbook (a loaded, idle library), plus
         # ffmpeg for the snapshots. Looked up via __dict__ for the same
         # bare-instance tests described in _set_background_mode.
-        review_btn = self.__dict__.get('_review_btn')
-        if review_btn is not None:
-            review_btn.configure(
-                state='normal' if can_generate_songbook and ffmpegAvailable else 'disabled')
+        for name in ('_review_btn', '_flagged_btn'):
+            button = self.__dict__.get(name)
+            if button is not None:
+                button.configure(state='normal' if can_generate_songbook
+                                 and ffmpegAvailable else 'disabled')
 
     _BIG_BATCH = 25   # confirm before kicking off a run this large
 

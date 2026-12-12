@@ -1,8 +1,10 @@
 # Keyboard-driven review grid: 16 videos per screen, four snapshots each, so a
 # lyric video or gameplay capture can be spotted and dumped without opening it.
 
+import csv
 import io
 import logging
+import os
 import queue
 import subprocess
 import tkinter as tk
@@ -44,6 +46,29 @@ def move(index, key, total):
     screen lands on the neighbouring one, since screens are just slices of
     one long list."""
     return min(max(index + _STEP[key], 0), total - 1)
+
+
+def flagged_songs(csv_path, songs):
+    """Songs named by a flag list, likely_wrong ones first.
+
+    The list is a CSV with a 'folder' column and an optional 'verdict' one.
+    Returns (matching songs that have a video, how many listed folders matched
+    none of them).
+    """
+    def key(folder):
+        return os.path.normcase(os.path.normpath(folder))
+
+    with open(csv_path, encoding='utf-8-sig', newline='') as f:
+        reader = csv.DictReader(f)
+        if 'folder' not in (reader.fieldnames or []):
+            raise ValueError("the file has no 'folder' column")
+        ranks = {}
+        for row in reader:
+            if row['folder']:
+                ranks[key(row['folder'])] = 0 if row.get('verdict') == 'likely_wrong' else 1
+    found = [s for s in songs if s.has_video and key(s.folder) in ranks]
+    found.sort(key=lambda s: ranks[key(s.folder)])
+    return found, len(ranks) - len({key(s.folder) for s in found})
 
 
 def _signature(video_path):
