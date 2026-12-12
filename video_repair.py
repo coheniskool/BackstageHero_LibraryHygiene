@@ -26,6 +26,14 @@ log = logging.getLogger('backstagehero')
 # convention for resolution probing (_probe_resolutions).
 REPAIR_WORKERS = 4
 
+# Left to itself ffmpeg encodes .webm as VP9, which Clone Hero cannot play.
+_CFR_ENCODERS = {
+    '.webm': ['-c:v', 'libvpx', '-crf', '10', '-b:v', '4M'],
+    '.mp4': ['-c:v', 'libx264'],
+}
+# Generous: only there so one bad file cannot hang a whole library scan.
+REENCODE_TIMEOUT_SECONDS = 1800
+
 # Suppress the console window each ffmpeg/ffprobe child would otherwise
 # flash on a windowed (--noconsole) build; harmless 0 elsewhere. Matches
 # VideoDownload.py's NO_WINDOW convention.
@@ -126,12 +134,16 @@ def reencode_to_cfr(video_path, fps=30):
     a partial/corrupt file at the real path.
     """
     video_path = Path(video_path)
-    fd, tmp_path = tempfile.mkstemp(dir=str(video_path.parent), suffix=video_path.suffix)
+    # 'video.sync.' so a leftover from a killed run is swept by cleanup_temp_files
+    fd, tmp_path = tempfile.mkstemp(dir=str(video_path.parent), prefix='video.sync.',
+                                    suffix=video_path.suffix)
     os.close(fd)
     try:
         subprocess.run(
-            ['ffmpeg', '-nostdin', '-i', str(video_path), '-r', str(fps), '-y', tmp_path],
+            ['ffmpeg', '-nostdin', '-i', str(video_path), '-r', str(fps),
+             *_CFR_ENCODERS.get(video_path.suffix.lower(), []), '-y', tmp_path],
             check=True, capture_output=True, stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW,
+            timeout=REENCODE_TIMEOUT_SECONDS,
         )
         os.replace(tmp_path, str(video_path))
         return True
