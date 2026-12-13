@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 import chart_rename
 import dedupe_report as dr
 
@@ -108,6 +110,7 @@ def test_confirm_group_confirms_matching_fingerprints(tmp_path, monkeypatch):
     (b / 'song.ogg').write_bytes(b'x')
 
     monkeypatch.setattr(dr, 'acoustid', _FakeAcoustidMatching())
+    monkeypatch.setattr(dr, 'comparison_unavailable', lambda: None)
 
     assert set(dr.confirm_group([a, b])) == {a, b}
 
@@ -128,6 +131,7 @@ def test_confirm_group_rejects_dissimilar_fingerprints(tmp_path, monkeypatch):
             return 0.1  # different recordings
 
     monkeypatch.setattr(dr, 'acoustid', _FakeAcoustidMismatch())
+    monkeypatch.setattr(dr, 'comparison_unavailable', lambda: None)
 
     assert dr.confirm_group([a, b]) == []
 
@@ -138,6 +142,7 @@ def test_confirm_group_empty_when_fewer_than_two_have_audio(tmp_path, monkeypatc
     b = _make_song(tmp_path, 'Song B')  # no audio file
 
     monkeypatch.setattr(dr, 'acoustid', _FakeAcoustidMatching())
+    monkeypatch.setattr(dr, 'comparison_unavailable', lambda: None)
 
     assert dr.confirm_group([a, b]) == []
 
@@ -281,6 +286,7 @@ def test_generate_dedupe_report_relocates_lower_scoring_duplicate(tmp_path, monk
     chart_rename.save_chart_rename_status(loser, 'confirmed_ok')
 
     monkeypatch.setattr(dr, 'acoustid', _FakeAcoustidMatching())
+    monkeypatch.setattr(dr, 'comparison_unavailable', lambda: None)
     monkeypatch.setattr(dr.chorus_client, 'search_by_artist_title', lambda artist, title: None)
 
     result = dr.generate_dedupe_report(home)
@@ -290,7 +296,8 @@ def test_generate_dedupe_report_relocates_lower_scoring_duplicate(tmp_path, monk
     # relocated OUTSIDE home (a sibling) -- see library_common.move_to_review
     assert (tmp_path / 'Library_duplicates_review' / '3 Doors Down - Kryptonite [dup2]').exists()
     assert result == {'candidate_groups': 1, 'resolved': 1,
-                       'skipped_all_ineligible': 0, 'skipped_not_confirmed': 0}
+                       'skipped_all_ineligible': 0, 'skipped_not_confirmed': 0,
+                       'comparison_unavailable': None}
 
     manifest = tmp_path / 'Library_duplicates_review_manifest.jsonl'
     entry = json.loads(manifest.read_text(encoding='utf-8').strip())
@@ -308,6 +315,7 @@ def test_generate_dedupe_report_skips_group_when_all_ineligible(tmp_path, monkey
     # neither folder has a confirmed_ok chart_rename_status
 
     monkeypatch.setattr(dr, 'acoustid', _FakeAcoustidMatching())
+    monkeypatch.setattr(dr, 'comparison_unavailable', lambda: None)
     monkeypatch.setattr(dr.chorus_client, 'search_by_artist_title', lambda artist, title: None)
 
     dr.generate_dedupe_report(home)
@@ -328,6 +336,7 @@ def test_generate_dedupe_report_dry_run_relocates_nothing(tmp_path, monkeypatch)
     chart_rename.save_chart_rename_status(loser, 'confirmed_ok')
 
     monkeypatch.setattr(dr, 'acoustid', _FakeAcoustidMatching())
+    monkeypatch.setattr(dr, 'comparison_unavailable', lambda: None)
     monkeypatch.setattr(dr.chorus_client, 'search_by_artist_title', lambda artist, title: None)
 
     dr.generate_dedupe_report(home, dry_run=True)
@@ -335,3 +344,29 @@ def test_generate_dedupe_report_dry_run_relocates_nothing(tmp_path, monkeypatch)
     assert keeper.exists()
     assert loser.exists()  # nothing moved in dry-run
     assert not (home / '_duplicates_review').exists()
+
+
+@pytest.mark.parametrize('have_chromaprint, reason', [(False, 'Chromaprint'), (True, 'reliabl')])
+def test_nothing_moves_while_fingerprint_comparison_cannot_be_trusted(
+        tmp_path, monkeypatch, capsys, have_chromaprint, reason):
+    """Without the native library every comparison raises. With it, the
+    comparison has not been shown to tell duplicates from different songs, so
+    it must not move folders either."""
+    library = tmp_path / 'library'
+    library.mkdir()
+    a = _make_song(library, 'Test Artist - Test')
+    b = _make_song(library, 'Test Artist - Test [dup2]')
+    for folder in (a, b):
+        (folder / 'song.ogg').write_bytes(b'x')
+    fake = _FakeAcoustidMatching()
+    fake.have_chromaprint = have_chromaprint
+    monkeypatch.setattr(dr, 'acoustid', fake)
+
+    counts = dr.generate_dedupe_report(library)
+
+    out = capsys.readouterr().out
+    assert counts['resolved'] == 0 and counts['skipped_not_confirmed'] == 1
+    assert counts['comparison_unavailable']
+    assert reason in out
+    assert a.name in out and b.name in out      # still listed for a manual look
+    assert a.exists() and b.exists()

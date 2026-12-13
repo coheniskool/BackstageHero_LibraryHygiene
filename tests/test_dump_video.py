@@ -5,6 +5,8 @@
 # the YouTube search is effectively deterministic, so the next run finds the
 # same upload and downloads it again. The rejection memory is the feature.
 
+import pytest
+
 import VideoDownload as vd
 
 
@@ -233,3 +235,24 @@ def test_non_utf8_bytes_in_song_ini_survive_a_rewrite(tmp_path):
     written = (tmp_path / 'song.ini').read_bytes()
     assert b'artist = Mot\xf6rhead' in written
     assert b'name = x\x85y' in written
+
+
+def test_fallback_never_downloads_a_dumped_video(tmp_path, monkeypatch):
+    """select_video filters rejections from its own list only; the fallback
+    loop gets the raw search results and has to filter them itself."""
+    folder = _song(tmp_path, extra='backstagehero_rejected = dumped\n')
+    watch = 'https://www.youtube.com/watch?v='
+    tried = []
+
+    def _fail(folder, url, quality, info=None):
+        tried.append(url)
+        raise Exception('unavailable')
+
+    monkeypatch.setattr(vd, 'download_video', _fail)
+
+    with pytest.raises(Exception, match='unavailable'):
+        vd.download_with_fallback(str(folder), watch + 'first',
+                                  [(watch + 'dumped', 't', None),
+                                   (watch + 'other', 't', None)], 'q')
+
+    assert tried == [watch + 'first', watch + 'other']

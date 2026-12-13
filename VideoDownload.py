@@ -1239,7 +1239,11 @@ def select_video(folder, candidates, sync_ready, target_h=0):
 def download_with_fallback(folder, primary_url, candidates, quality, info=None):
     """Try the primary URL, fall back through other candidates if it fails.
     `info` is the primary's cached extraction, if we have one."""
-    urls = [primary_url] + [c[0] for c in candidates if c[0] != primary_url]
+    # candidates is the raw search result: select_video dropped the dumped ones
+    # from its own copy only
+    rejected = get_rejected_sources(folder)
+    urls = [primary_url] + [c[0] for c in candidates
+                            if c[0] != primary_url and video_id_of(c[0]) not in rejected]
     last_err = None
     for url in urls:
         try:

@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 import video_repair as vr
 
 
@@ -289,3 +291,25 @@ def test_scan_and_repair_video_library_checks_every_video_in_a_folder(monkeypatc
     vr.scan_and_repair_video_library(tmp_path)
 
     assert set(seen) == {'video.mp4', 'video.webm'}
+
+
+@pytest.mark.parametrize('name, encoder', [('video.webm', 'libvpx'),
+                                          ('video.mp4', 'libx264')])
+def test_reencode_to_cfr_names_a_codec_clone_hero_can_play(
+        monkeypatch, tmp_path, name, encoder):
+    """ffmpeg's default encoder for .webm is VP9, which Clone Hero cannot
+    decode and the library scan then deletes."""
+    video = tmp_path / name
+    video.write_bytes(b'original bytes')
+    seen = {}
+
+    def _run(cmd, **kwargs):
+        seen['cmd'], seen['kwargs'] = cmd, kwargs
+        return _FakeCompletedProcess()
+
+    monkeypatch.setattr(vr.subprocess, 'run', _run)
+
+    assert vr.reencode_to_cfr(video) is True
+    assert seen['cmd'][seen['cmd'].index('-c:v') + 1] == encoder
+    assert seen['kwargs']['timeout'] == vr.REENCODE_TIMEOUT_SECONDS
+    assert Path(seen['cmd'][-1]).name.startswith('video.sync.')

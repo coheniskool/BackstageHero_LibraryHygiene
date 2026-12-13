@@ -171,6 +171,23 @@ def group_candidates(song_folders):
 FINGERPRINT_MATCH_THRESHOLD = 0.95
 
 
+# The comparison has not been shown to separate real duplicates from different
+# songs on Clone Hero chart audio (silence padding dominates the match window),
+# so it must not move folders until that has been measured.
+COMPARISON_VALIDATED = False
+
+
+def comparison_unavailable():
+    """Why fingerprint comparison cannot be used to move folders, or None."""
+    if acoustid is None:
+        return 'audio fingerprinting is not installed (see the warning above)'
+    if not getattr(acoustid, 'have_chromaprint', False):
+        return 'the native Chromaprint library is missing (fpcalc alone cannot compare)'
+    if not COMPARISON_VALIDATED:
+        return 'the comparison has not been shown to be reliable on chart audio'
+    return None
+
+
 def confirm_group(candidate_group):
     """Narrow a fuzzy-matched candidate group to fingerprint-confirmed duplicates.
 
@@ -185,7 +202,7 @@ def confirm_group(candidate_group):
     the group are confirmed to match each other, if fingerprinting is
     unavailable, or if any fingerprint call fails -- never raises.
     """
-    if acoustid is None:
+    if comparison_unavailable():
         return []
 
     fingerprints = []
@@ -363,9 +380,10 @@ def generate_dedupe_report(home_folder, dry_run=False):
     candidate_groups = group_candidates(song_folders)
     print(f'Found {len(candidate_groups)} candidate group(s) from {len(song_folders)} folder(s) '
           '(fuzzy match, pre-fingerprint).')
-    if acoustid is None:
-        print('WARNING: audio fingerprinting is unavailable (see dependency warning above) -- '
-              'no group can be confirmed.')
+    unavailable = comparison_unavailable()
+    if unavailable:
+        print(f'WARNING: nothing will be moved: {unavailable}.')
+        print('Candidate groups are listed below for you to check by hand.')
     print()
 
     resolved = 0
@@ -376,6 +394,8 @@ def generate_dedupe_report(home_folder, dry_run=False):
         confirmed = confirm_group(group)
         if len(confirmed) < 2:
             skipped_not_confirmed += 1
+            if unavailable:
+                print(f'  Possible duplicates: {[str(f.relative_to(home_folder)) for f in group]}')
             continue
 
         video_metas, ini_fields_map, scores, eligibility = {}, {}, {}, {}
@@ -424,6 +444,7 @@ def generate_dedupe_report(home_folder, dry_run=False):
         'resolved': resolved,
         'skipped_all_ineligible': skipped_all_ineligible,
         'skipped_not_confirmed': skipped_not_confirmed,
+        'comparison_unavailable': unavailable,
     }
 
 
